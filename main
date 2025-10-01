@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HTMX — White text on orange, background video (HLS-ready)</title>
+  <script src="https://unpkg.com/htmx.org@1.11.1" defer></script>
+  <!-- hls.js to play .m3u8 on non‑Safari browsers -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.0/dist/hls.min.js" defer></script>
+
+  <style>
+    :root{ --orange: #ff7a2d; }
+    html,body{ height:100%; margin:0; font-family: "Helvetica Neue", Helvetica, Arial, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", sans-serif; -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+    body{ display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; background:#000; color:#fff; }
+
+    /* full-screen video (will be fed by HLS or fallback mp4) */
+    video.bg-video{ position:fixed; top:0; left:0; width:100%; height:100%; object-fit:cover; z-index:-1; }
+
+    .hero{ background:var(--orange); color:white; padding:28px 32px; border-radius:12px; text-align:center; box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-weight:500; font-size:clamp(20px, 3.6vw, 36px); line-height:1.05; }
+
+    .muted-note{ margin-top:8px; font-size:13px; color:rgba(255,255,255,0.8); text-align:center; }
+  </style>
+</head>
+<body>
+
+  <!--
+    USAGE NOTES (included so you don't need a separate README):
+
+    1) Two main approaches to avoid the full 34MB blocking-download:
+       A) Progressive download with byte-range support (Accept-Ranges / MP4 fragmented) -- browsers will request byte ranges and start playback before full file arrives.
+       B) Segment-based streaming (HLS or DASH) -- split the mp4 into small segments + a playlist (.m3u8) so the player fetches small chunks and starts immediately. This is the preferred and most-compatible approach.
+
+    2) To generate an HLS package from your input.mp4 (example):
+
+       # Simple VOD HLS (TS segments):
+       ffmpeg -i input.mp4 -codec: copy -map 0 -f hls \
+         -hls_time 6 -hls_playlist_type vod -hls_segment_filename "seg_%03d.ts" output.m3u8
+
+       # fMP4 (CMAF) segments (better for modern players):
+       ffmpeg -i input.mp4 -c:v libx264 -c:a aac -f dash -seg_duration 6 -use_template 1 -use_timeline 1 manifest.mpd
+
+       # Another modern HLS (fMP4) example (hls with fmp4):
+       ffmpeg -i input.mp4 -c:v libx264 -c:a aac -f hls -hls_time 6 -hls_playlist_type vod -hls_segment_type fmp4 output.m3u8
+
+    3) Host the .m3u8 and segments on any static web server (S3 + CloudFront, Nginx, Vercel, etc.) and ensure correct MIME types:
+       .m3u8 -> application/vnd.apple.mpegurl
+       .ts   -> video/MP2T
+       .mp4  -> video/mp4
+       .m4s  -> video/iso.segment
+
+    4) If you cannot produce HLS, make sure your server supports byte-range requests (Accept-Ranges) so the browser can progressively fetch the mp4.
+       Example nginx config snippet to enable range requests (usually on by default):
+
+       location /videos/ {
+         types { application/vnd.apple.mpegurl m3u8; video/mp2t ts; }
+         root /var/www;
+         add_header Cache-Control "public, max-age=31536000";
+       }
+
+  -->
+
+  <!-- Video element that will be used as the background. We load .m3u8 via hls.js when necessary -->
+  <video id="bgVideo" class="bg-video" autoplay muted loop playsinline crossorigin="anonymous"></video>
+
+  <section id="text-block" class="hero" role="region" aria-label="Important message">
+    This is a sample text styled close to Helvetica Neue — white on orange.
+    <div class="muted-note">Background video: HLS (.m3u8) preferred. Fallback to mp4 if needed.</div>
+  </section>
+
+  <script>
+    // CONFIG: set your hosted playlist or fallback mp4 URL here
+    const HLS_PLAYLIST = '/videos/output.m3u8'; // <-- put your generated m3u8 here
+    const FALLBACK_MP4  = '/videos/input.mp4'; // <-- your original mp4 as fallback
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const video = document.getElementById('bgVideo');
+
+      // If browser supports native HLS (Safari on macOS/iOS) just set src to .m3u8
+      function isNativeHls() {
+        const v = document.createElement('video');
+        return v.canPlayType('application/vnd.apple.mpegurl') !== '';
+      }
+
+      if (Hls && !isNativeHls()) {
+        // Use hls.js to play the m3u8
+        if (Hls.isSupported()) {
+          const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+          hls.loadSource(HLS_PLAYLIST);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, function() {
+            video.play().catch(()=>{});
+          });
+        } else {
+          // hls.js not supported; fallback to mp4
+          video.src = FALLBACK_MP4;
+          video.play().catch(()=>{});
+        }
+      } else {
+        // Browser supports native HLS or hls.js not present. Try native first.
+        // Setting src to m3u8 will work in Safari.
+        video.src = HLS_PLAYLIST;
+        // If server doesn't serve m3u8, you can fallback to mp4
+        video.addEventListener('error', function onErr() {
+          video.removeEventListener('error', onErr);
+          console.warn('Failed to load m3u8 — falling back to mp4');
+          video.src = FALLBACK_MP4;
+          video.play().catch(()=>{});
+        });
+      }
+
+      // Click to toggle text for demo
+      document.getElementById('text-block').addEventListener('click', function(){
+        const el = this;
+        if(el.dataset.toggled === '1'){
+          el.textContent = 'This is a sample text styled close to Helvetica Neue — white on orange.';
+          el.dataset.toggled = '0';
+        } else {
+          el.textContent = 'You clicked the text — HTMX is loaded and ready for progressive enhancement.';
+          el.dataset.toggled = '1';
+        }
+      });
+    });
+  </script>
+</body>
+</html>
